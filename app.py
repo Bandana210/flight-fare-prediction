@@ -5,11 +5,15 @@ import streamlit as st
 
 from src.predict import (
     BUSINESS_AIRLINES,
+    NO_LATE_NIGHT_AIRLINES,
+    NO_MULTI_STOP_AIRLINES,
     VALID_AIRLINES,
     VALID_CITIES,
     VALID_STOPS,
     VALID_TIME_SLOTS,
     FarePredictor,
+    get_duration_bounds,
+    get_valid_arrival_slots,
 )
 
 st.set_page_config(
@@ -22,12 +26,6 @@ STOP_LABELS = {
     "zero": "Non-stop (0 stops)",
     "one": "1 Stop",
     "two_or_more": "2+ Stops",
-}
-
-DEFAULT_DURATIONS = {
-    "zero": 2.25,
-    "one": 8.50,
-    "two_or_more": 16.00,
 }
 
 
@@ -60,11 +58,13 @@ def main() -> None:
         with col_left:
             st.subheader("Itinerary Details")
 
+            # 1. City Pair Selection
             r1_c1, r1_c2 = st.columns(2)
             source_city = r1_c1.selectbox("Source City", VALID_CITIES, index=2)  # Delhi
             dest_options = [c for c in VALID_CITIES if c != source_city]
             destination_city = r1_c2.selectbox("Destination City", dest_options, index=4)  # Mumbai
 
+            # 2. Carrier & Cabin Class Guardrails
             r2_c1, r2_c2 = st.columns(2)
             airline = r2_c1.selectbox("Airline", VALID_AIRLINES, index=5)  # Vistara
             available_classes = ["Economy", "Business"] if airline in BUSINESS_AIRLINES else ["Economy"]
@@ -74,24 +74,50 @@ def main() -> None:
                 help="Only Vistara and Air India operate Business cabins on these domestic routes.",
             )
 
+            # 3. Carrier-Aware Stops & Route-Calibrated Duration Bounds
             r3_c1, r3_c2 = st.columns(2)
+            available_stops = (
+                [s for s in VALID_STOPS if s != "two_or_more"]
+                if airline in NO_MULTI_STOP_AIRLINES
+                else VALID_STOPS
+            )
             stops = r3_c1.selectbox(
                 "Stops",
-                VALID_STOPS,
-                index=1,
+                available_stops,
+                index=0,
                 format_func=lambda s: STOP_LABELS[s],
             )
+
+            min_dur, max_dur = get_duration_bounds(source_city, destination_city, stops)
+            default_dur = round(min_dur + 0.25, 2) if stops == "zero" else round(min_dur + 2.50, 2)
+            default_dur = min(max(default_dur, min_dur), max_dur)
+
             duration = r3_c2.number_input(
-                "Total Duration (Hours)",
-                min_value=0.75,
-                max_value=50.0,
-                value=DEFAULT_DURATIONS[stops],
+                f"Total Duration (Hours · {min_dur}h–{max_dur}h)",
+                min_value=float(min_dur),
+                max_value=float(max_dur),
+                value=float(default_dur),
                 step=0.25,
+                key=f"dur_{source_city}_{destination_city}_{stops}",
+                help="Automatically bounded to realistic flight + layover durations for this corridor.",
             )
 
+            # 4. Carrier & Stop-Aware Departure and Arrival Windows
             r4_c1, r4_c2 = st.columns(2)
-            departure_time = r4_c1.selectbox("Departure Window", VALID_TIME_SLOTS, index=1)
-            arrival_time = r4_c2.selectbox("Arrival Window", VALID_TIME_SLOTS, index=3)
+            available_dep_slots = (
+                [t for t in VALID_TIME_SLOTS if t != "Late_Night"]
+                if airline in NO_LATE_NIGHT_AIRLINES
+                else VALID_TIME_SLOTS
+            )
+            departure_time = r4_c1.selectbox("Departure Window", available_dep_slots, index=1)
+
+            available_arr_slots = get_valid_arrival_slots(departure_time, stops)
+            arrival_time = r4_c2.selectbox(
+                "Arrival Window",
+                available_arr_slots,
+                index=min(1, len(available_arr_slots) - 1),
+                help="Non-stop flights arrive in the same or immediately following time window.",
+            )
 
             days_left = st.slider(
                 "Days Left Until Departure",
@@ -122,7 +148,6 @@ def main() -> None:
                     value=f"₹{predicted_fare:,.2f}",
                 )
 
-                # Compare fare sensitivity across booking lead times for the exact same flight
                 lead_days = [1, 3, 7, 14, 21, 30, 45]
                 curve_df = pd.DataFrame([{**payload, "days_left": d} for d in lead_days])
                 curve_df["Estimated Fare (INR)"] = predictor.predict_batch(curve_df)

@@ -8,42 +8,56 @@ import pandas as pd
 
 from src.predict import (
     BUSINESS_AIRLINES,
+    NO_LATE_NIGHT_AIRLINES,
+    NO_MULTI_STOP_AIRLINES,
     VALID_AIRLINES,
     VALID_CITIES,
     VALID_STOPS,
     VALID_TIME_SLOTS,
     FarePredictor,
+    get_duration_bounds,
+    get_valid_arrival_slots,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
 
 def generate_simulated_users(n_users: int = 1200, seed: int = 42) -> pd.DataFrame:
-    """Create realistic synthetic booking requests, including rare edge cases."""
+    """Create domain-valid synthetic booking requests across all corridors and edge cases."""
     rng = np.random.default_rng(seed)
 
     airlines = rng.choice(VALID_AIRLINES, size=n_users, p=[0.10, 0.25, 0.10, 0.18, 0.07, 0.30])
     sources = rng.choice(VALID_CITIES, size=n_users)
-    destinations = np.array([
-        rng.choice([c for c in VALID_CITIES if c != src]) for src in sources
-    ])
+    destinations = np.array([rng.choice([c for c in VALID_CITIES if c != src]) for src in sources])
 
-    # Assign Business class only to carriers that operate Business cabins
     classes = np.array([
         rng.choice(["Economy", "Business"], p=[0.65, 0.35]) if a in BUSINESS_AIRLINES else "Economy"
         for a in airlines
     ])
 
-    # Over-sample rare stop/time/lead-time regimes to stress-test edge boundaries
-    stops = rng.choice(VALID_STOPS, size=n_users, p=[0.20, 0.65, 0.15])
-    dep_times = rng.choice(VALID_TIME_SLOTS, size=n_users, p=[0.20, 0.22, 0.16, 0.20, 0.14, 0.08])
-    arr_times = rng.choice(VALID_TIME_SLOTS, size=n_users)
+    stops = np.array([
+        rng.choice(["zero", "one"], p=[0.30, 0.70])
+        if a in NO_MULTI_STOP_AIRLINES
+        else rng.choice(VALID_STOPS, p=[0.25, 0.60, 0.15])
+        for a in airlines
+    ])
 
-    durations = np.where(
-        stops == "zero",
-        rng.uniform(1.0, 3.5, size=n_users),
-        np.where(stops == "one", rng.uniform(4.0, 22.0, size=n_users), rng.uniform(9.0, 34.0, size=n_users)),
-    ).round(2)
+    dep_times = np.array([
+        rng.choice([t for t in VALID_TIME_SLOTS if t != "Late_Night"])
+        if a in NO_LATE_NIGHT_AIRLINES
+        else rng.choice(VALID_TIME_SLOTS, p=[0.20, 0.22, 0.16, 0.20, 0.14, 0.08])
+        for a in airlines
+    ])
+
+    arr_times = np.array([
+        rng.choice(get_valid_arrival_slots(dep, stp))
+        for dep, stp in zip(dep_times, stops)
+    ])
+
+    durations = np.array([
+        round(float(rng.uniform(*get_duration_bounds(src, dst, stp))), 2)
+        for src, dst, stp in zip(sources, destinations, stops)
+    ])
 
     days_left = rng.integers(1, 50, size=n_users)
 
@@ -62,21 +76,22 @@ def generate_simulated_users(n_users: int = 1200, seed: int = 42) -> pd.DataFram
 
 def run_metamorphic_checks(predictor: FarePredictor, base_df: pd.DataFrame) -> dict[str, float]:
     """Verify predictions obey domain pricing invariants on paired counterfactual queries."""
-    # 1. Business > Economy on full-service carriers
     fs_sample = base_df[base_df["airline"].isin(BUSINESS_AIRLINES)].head(300).copy()
     eco_variant = fs_sample.assign(**{"class": "Economy"})
     biz_variant = fs_sample.assign(**{"class": "Business"})
     cabin_pass_rate = float((predictor.predict_batch(biz_variant) > predictor.predict_batch(eco_variant)).mean())
 
-    # 2. Last-minute (1 day left) > Early bird (40 days left) in Economy
     eco_sample = base_df[base_df["class"] == "Economy"].head(300).copy()
     early_variant = eco_sample.assign(days_left=40)
     urgent_variant = eco_sample.assign(days_left=1)
     urgency_pass_rate = float((predictor.predict_batch(urgent_variant) > predictor.predict_batch(early_variant)).mean())
 
-    # 3. Vistara > AirAsia on identical Economy itineraries
-    airasia_variant = eco_sample.assign(airline="AirAsia")
-    vistara_variant = eco_sample.assign(airline="Vistara")
+    # Filter out Late_Night and two_or_more stops before comparing Vistara vs AirAsia
+    tier_sample = eco_sample[
+        (eco_sample["departure_time"] != "Late_Night") & (eco_sample["stops"] != "two_or_more")
+    ].head(300).copy()
+    airasia_variant = tier_sample.assign(airline="AirAsia")
+    vistara_variant = tier_sample.assign(airline="Vistara")
     carrier_pass_rate = float((predictor.predict_batch(vistara_variant) > predictor.predict_batch(airasia_variant)).mean())
 
     return {
@@ -91,12 +106,10 @@ def main() -> None:
     predictor = FarePredictor()
     users_df = generate_simulated_users(n_users=1200)
 
-    # Batch inference benchmark
     t0 = time.perf_counter()
     preds = predictor.predict_batch(users_df)
     batch_ms = (time.perf_counter() - t0) * 1000
 
-    # Single-request latency benchmark (simulating live Streamlit interactions)
     sample_records = users_df.head(100).to_dict(orient="records")
     t1 = time.perf_counter()
     for rec in sample_records:

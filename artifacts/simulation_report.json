@@ -1,0 +1,13 @@
+{
+  "simulated_users": 1200,
+  "batch_total_ms": 80.45,
+  "single_request_avg_ms": 23.6,
+  "peak_python_tracemalloc_mb": 64.26,
+  "predicted_economy_median_inr": 6028.38,
+  "predicted_business_median_inr": 49499.61,
+  "domain_invariants": {
+    "cabin_business_gt_economy_pct": 100.0,
+    "urgency_1d_gt_40d_economy_pct": 99.33,
+    "carrier_vistara_gt_airasia_pct": 88.67
+  }
+}

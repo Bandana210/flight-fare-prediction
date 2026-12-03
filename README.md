@@ -26,34 +26,40 @@ Serialized Pipeline Artifact (artifacts/flight_fare_pipeline.joblib · 9.28 MB)
        ├──► tests/simulate_users.py (1,200-query load, heap, & metamorphic audit)
        └──► src/predict.py + app.py (Domain guardrails + Streamlit UI on Render)
 
-
-## Repository Layout
+## 📁 Project Structure
 
 ```text
 flight-fare-prediction/
-├── app.py                              # Streamlit web client & lead-time sensitivity visualizer
-├── render.yaml                         # Render Blueprint infrastructure specification
-├── requirements.txt                    # Minimal production runtime dependencies
+│
+├── app.py
+├── render.yaml
+├── requirements.txt
+│
 ├── artifacts/
-│   ├── flight_fare_pipeline.joblib     # Production preprocessing + tuned XGBoost artifact (9.28 MB)
-│   ├── cv_results.csv                  # 5-fold stratified CV comparison (Ridge, DecisionTree, LightGBM, XGBoost)
-│   ├── test_metrics.json               # Holdout evaluation metrics (58,609 test records)
-│   └── simulation_report.json          # Latency, heap memory, and metamorphic validation output
+│   ├── flight_fare_pipeline.joblib
+│   ├── cv_results.csv
+│   ├── test_metrics.json
+│   └── simulation_report.json
+│
 ├── data/
-│   ├── raw/                            # Raw EaseMyTrip CSV input (gitignored)
-│   └── processed/                      # Deduplicated Parquet dataset (gitignored)
+│   ├── raw/
+│   └── processed/
+│
 ├── notebooks/
-│   └── 01_eda_and_experiments.ipynb    # Empirical pricing regime & operational constraint analysis
+│   └── 01_eda_and_experiments.ipynb
+│
 ├── src/
 │   ├── __init__.py
-│   ├── data_cleaning.py                # Raw CSV schema validation, median deduplication, Parquet export
-│   ├── preprocessing.py                # Stratified splitting, FlightFeatureEngineer, ColumnTransformer
-│   ├── train_evaluate.py               # Multi-model 5-fold stratified CV benchmark runner
-│   ├── tune_and_test.py                # Stratified RandomizedSearchCV & compressed artifact export
-│   └── predict.py                      # Inference wrapper & corridor/carrier validation engine
+│   ├── data_cleaning.py
+│   ├── preprocessing.py
+│   ├── train_evaluate.py
+│   ├── tune_and_test.py
+│   └── predict.py
+│
 └── tests/
     ├── __init__.py
-    └── simulate_users.py               # Synthetic traffic generator, memory profiler, & invariant tests
+    └── simulate_users.py
+```
 
 
 ## Local Setup & Quickstart
